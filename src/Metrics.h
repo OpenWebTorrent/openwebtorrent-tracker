@@ -195,7 +195,7 @@ public:
 		std::lock_guard<std::mutex> lock(this->historyMutex);
 		const std::deque<MetricsSample>& source = spanMs <= 3600 * 1000 ? this->fine : this->coarse;
 		if (source.empty()) {
-			return json{{"range", range}, {"t", json::array()}}.dump();
+			return json{{"range", range}, {"t", json::array()}}.dump(-1, ' ', false, json::error_handler_t::replace);
 		}
 
 		int64_t from = source.back().timeMs - spanMs;
@@ -262,7 +262,7 @@ public:
 			out["lockWaitPct"].push_back(round1((b.lockWaitNs - std::min(b.lockWaitNs, a.lockWaitNs)) / (seconds * 1e7)));
 			out["lockHeldPct"].push_back(round1((b.lockHeldNs - std::min(b.lockHeldNs, a.lockHeldNs)) / (seconds * 1e7)));
 		}
-		return out.dump();
+		return out.dump(-1, ' ', false, json::error_handler_t::replace);
 	}
 
 private:

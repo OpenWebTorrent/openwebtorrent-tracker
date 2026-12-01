@@ -361,7 +361,12 @@ private:
 		});
 
 		app.get("/stats/history.json", [this](auto* res, auto* req) {
-			std::string body = this->metrics.history(req->getQuery("range"));
+			// Only the documented ranges reach Metrics (and the JSON it returns):
+			// the query is percent-decoded, so it can hold any bytes, including
+			// invalid UTF-8 that would make json::dump() throw.
+			std::string_view range = req->getQuery("range");
+			if (range != "15m" && range != "1h" && range != "6h" && range != "24h" && range != "7d") range = "1h";
+			std::string body = this->metrics.history(range);
 			res->writeHeader("Content-Type", "application/json");
 			res->writeHeader("Cache-Control", "no-store");
 			res->writeHeader("X-Robots-Tag", "noindex, nofollow");

@@ -241,6 +241,20 @@ test('status page and its data are marked noindex', async () => {
   }
 })
 
+test('history ignores unknown or invalid ranges', async () => {
+  // %FF decodes to a byte that isn't valid UTF-8; it used to abort the tracker
+  for (const range of ['%FF', '%C3%28', 'nope', '']) {
+    const res = await fetch(`http://127.0.0.1:${PORT}/stats/history.json?range=${range}`)
+    assert.strictEqual(res.status, 200, range)
+    assert.strictEqual((await res.json()).range, '1h', range)
+  }
+  for (const range of ['15m', '1h', '6h', '24h', '7d']) {
+    const res = await fetch(`http://127.0.0.1:${PORT}/stats/history.json?range=${range}`)
+    assert.strictEqual((await res.json()).range, range)
+  }
+  assert.strictEqual((await fetch(`http://127.0.0.1:${PORT}/stats.json`)).status, 200)
+})
+
 test('full scrape is disabled by default', async () => {
   const s = await connect()
   s.json({ action: 'scrape' })
