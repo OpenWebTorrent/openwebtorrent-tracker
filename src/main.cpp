@@ -4,6 +4,7 @@
 #include <cxxopts.hpp>
 
 #include "Utils.h"
+#include "Version.h"
 #include "WebtorrentTracker.h"
 
 int main(int argc, char** argv) {
@@ -27,6 +28,7 @@ int main(int argc, char** argv) {
 		("announce-interval", "Announce interval in seconds (peers are dropped after 2 intervals without announcing)", cxxopts::value<int>()->default_value("120"))
 		("announce-jitter", "Randomize each reply's interval by up to this percent, so clients don't announce in lockstep (0-50)", cxxopts::value<double>()->default_value("10"))
 		("d,debug", "Debug", cxxopts::value<bool>()->default_value("false"))
+		("v,version", "Print the version")
 		("h,help", "Print usage")
 	;
 
@@ -36,6 +38,12 @@ int main(int argc, char** argv) {
 		// Help
 		if (result.count("help")) {
 			std::cout << options.help() << std::endl;
+			return 0;
+		}
+
+		// Version
+		if (result.count("version")) {
+			std::cout << "openwebtorrent-tracker " << owt::VERSION << std::endl;
 			return 0;
 		}
 

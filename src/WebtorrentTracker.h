@@ -28,6 +28,7 @@
 #include "Metrics.h"
 #include "PeerContext.h"
 #include "StatusPage.h"
+#include "Version.h"
 #include "TrackerException.h"
 #include "FailureSamples.h"
 
@@ -186,6 +187,7 @@ private:
 		this->metrics.init(threads);
 		this->metrics.acceptorTid = Metrics::currentTid();
 		this->metrics.config = {
+			{"version", VERSION},
 			{"threads", threads},
 			{"fileLimit", fileLimit},
 			{"idleTimeout", this->options.idleTimeout},
@@ -385,6 +387,18 @@ private:
 				return;
 			}
 			std::string body = this->failureSamples.dump();
+			res->writeHeader("Content-Type", "application/json");
+			res->writeHeader("Cache-Control", "no-store");
+			res->writeHeader("X-Robots-Tag", "noindex, nofollow");
+			res->end(body);
+		});
+
+		// Liveness for load balancers, Docker and uptime monitors: answers as
+		// long as a worker thread serves requests, without taking the lock.
+		// It stays 200 at the connection limit: a full tracker is still
+		// healthy, and restarting it would drop every client.
+		app.get("/health", [](auto* res, auto* req) {
+			static const std::string body = json{{"status", "ok"}, {"version", VERSION}}.dump();
 			res->writeHeader("Content-Type", "application/json");
 			res->writeHeader("Cache-Control", "no-store");
 			res->writeHeader("X-Robots-Tag", "noindex, nofollow");

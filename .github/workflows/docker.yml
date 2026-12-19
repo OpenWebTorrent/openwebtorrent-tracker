@@ -21,7 +21,10 @@ jobs:
         run: make deps
 
       - name: Build image
-        run: docker build -t owt:test .
+        run: docker build --build-arg OWT_VERSION=test-build -t owt:test .
+
+      - name: Reports its version
+        run: test "$(docker run --rm owt:test --version)" = "openwebtorrent-tracker test-build"
 
       - name: Start container
         run: |
@@ -34,6 +37,16 @@ jobs:
 
       - name: Runs as non-root
         run: test "$(docker exec owt id -u)" != 0
+
+      - name: Health check passes
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' owt)
+            [ "$status" = healthy ] && break
+            sleep 1
+          done
+          echo "Health: $status"
+          test "$status" = healthy
 
       - uses: actions/setup-node@v4
         with:
@@ -83,6 +96,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The tag for a release, the commit otherwise
+      - id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
       # master -> :master and :latest, v1.2.3 -> :1.2.3 and :1.2, plus :sha-<commit>
       - id: meta
         uses: docker/metadata-action@v5
@@ -101,6 +123,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: OWT_VERSION=${{ steps.version.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
