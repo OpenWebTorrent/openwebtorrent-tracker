@@ -11,6 +11,13 @@ IF(NOT CMAKE_BUILD_TYPE)
 ENDIF()
 
 OPTION(OWT_BUILD_TESTS "Build the unit tests" OFF)
+OPTION(OWT_STATIC_DEPS "Link OpenSSL, zlib and the C++ runtime statically, so the binary only needs glibc (release binaries)" OFF)
+
+IF(OWT_STATIC_DEPS)
+	SET(OPENSSL_USE_STATIC_LIBS TRUE)
+	SET(CMAKE_FIND_LIBRARY_SUFFIXES .a ${CMAKE_FIND_LIBRARY_SUFFIXES})
+	SET(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static-libstdc++ -static-libgcc")
+ENDIF()
 
 # Dependencies
 SET(CMAKE_INCLUDE_CURRENT_DIR ON)
@@ -34,6 +41,9 @@ INCLUDE_DIRECTORIES(${CMAKE_PREFIX_PATH}/cxxopts/include)
 SET(LIBRARIES
 	${CMAKE_THREAD_LIBS_INIT}
 	${UWEBSOCKETS_LIBRARIES}
+	# After OpenSSL: a static libcrypto needs them (no-ops on current glibc)
+	${CMAKE_THREAD_LIBS_INIT}
+	${CMAKE_DL_LIBS}
 )
 
 # Status page (src/status.html) embedded in the binary as StatusPage.h
