@@ -560,7 +560,9 @@ footer code { font-size: 12px; }
     const sub = document.getElementById('sub'); sub.replaceChildren();
     if (!cur) { sub.append(el('span', {}, state.error ? 'Not responding: ' + state.error : 'Connecting…')); return; }
     sub.append(el('span', {}, location.host || 'tracker'), el('span', {}, 'Up ' + duration(cur.uptimeSeconds)),
-      el('span', {}, (cur.config ? cur.config.threads : '?') + ' threads'), el('span', {}, 'Updated ' + new Date(cur.time).toLocaleTimeString()));
+      el('span', {}, (cur.config ? cur.config.threads : '?') + ' threads'),
+      ...(cur.config && cur.config.version ? [el('span', {}, 'Version ' + cur.config.version)] : []),
+      el('span', {}, 'Updated ' + new Date(cur.time).toLocaleTimeString()));
   }
 
   function renderAll() {

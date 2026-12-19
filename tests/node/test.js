@@ -241,6 +241,22 @@ test('status page and its data are marked noindex', async () => {
   }
 })
 
+test('--version and /health report the same version', async () => {
+  const stdout = await new Promise((resolve, reject) => {
+    execFile(BIN, ['--version'], (error, out) => error ? reject(error) : resolve(out))
+  })
+  const match = /^openwebtorrent-tracker (\S+)\n$/.exec(stdout)
+  assert.ok(match, stdout)
+
+  const res = await fetch(`http://127.0.0.1:${PORT}/health`)
+  assert.strictEqual(res.status, 200)
+  assert.strictEqual(res.headers.get('cache-control'), 'no-store')
+  assert.deepStrictEqual(await res.json(), { status: 'ok', version: match[1] })
+
+  const metrics = await (await fetch(`http://127.0.0.1:${PORT}/stats/metrics.json`)).json()
+  assert.strictEqual(metrics.config.version, match[1])
+})
+
 test('history ignores unknown or invalid ranges', async () => {
   // %FF decodes to a byte that isn't valid UTF-8; it used to abort the tracker
   for (const range of ['%FF', '%C3%28', 'nope', '']) {
