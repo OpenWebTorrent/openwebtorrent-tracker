@@ -52,6 +52,28 @@ FILE(READ ${CMAKE_SOURCE_DIR}/src/status.html OWT_STATUS_PAGE_HTML)
 CONFIGURE_FILE(${CMAKE_SOURCE_DIR}/cmake/StatusPage.h.in ${CMAKE_BINARY_DIR}/StatusPage.h @ONLY)
 INCLUDE_DIRECTORIES(${CMAKE_BINARY_DIR})
 
+# Version (Version.h): -DOWT_VERSION=v1.2.3, or else what `git describe`
+# says at configure time (a tag, or the commit when there are no tags)
+SET(OWT_VERSION "" CACHE STRING "Version reported by --version and /health (default: git describe)")
+SET(OWT_VERSION_STRING "${OWT_VERSION}")
+IF(NOT OWT_VERSION_STRING)
+	FIND_PACKAGE(Git QUIET)
+	IF(GIT_FOUND)
+		EXECUTE_PROCESS(
+			COMMAND ${GIT_EXECUTABLE} describe --tags --always --dirty
+			WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+			OUTPUT_VARIABLE OWT_VERSION_STRING
+			OUTPUT_STRIP_TRAILING_WHITESPACE
+			ERROR_QUIET
+		)
+	ENDIF()
+ENDIF()
+IF(NOT OWT_VERSION_STRING MATCHES "^[A-Za-z0-9._+-]+$")
+	SET(OWT_VERSION_STRING "unknown")
+ENDIF()
+MESSAGE(STATUS "Version: ${OWT_VERSION_STRING}")
+CONFIGURE_FILE(${CMAKE_SOURCE_DIR}/cmake/Version.h.in ${CMAKE_BINARY_DIR}/Version.h @ONLY)
+
 # Executable
 FILE(GLOB_RECURSE HEADERS src/*.h)
 FILE(GLOB_RECURSE SOURCES src/*.cpp)

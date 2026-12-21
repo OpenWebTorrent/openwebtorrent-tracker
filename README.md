@@ -85,12 +85,18 @@ docker run -d -p 8000:8000 -e OWT_THREADS=2 \
   `docker run -v ./certs:/etc/openwebtorrent-tracker:ro -p 8000:8000 ghcr.io/openwebtorrent/openwebtorrent-tracker --port 8000`.
 - The tracker runs as an unprivileged user under `tini`, so `docker stop`
   shuts it down immediately.
+- **Health check:** the image checks `http://127.0.0.1:8000/health` every
+  30 seconds, and `docker ps` shows the result. It matches the default
+  arguments: with another port, `--host` or TLS, pass your own
+  (`--health-cmd "busybox wget -q -O /dev/null http://127.0.0.1:9000/health"`)
+  or `--no-healthcheck`. Docker only reports the state, it doesn't restart
+  an unhealthy container.
 
 To build the image yourself:
 
 ```sh
 make deps
-docker build -t openwebtorrent-tracker .
+docker build --build-arg OWT_VERSION="$(git describe --tags --always)" -t openwebtorrent-tracker .
 ```
 
 ## Usage
@@ -117,6 +123,7 @@ You can run it with the command below:
 | `--announce-jitter` | `10` | Randomize each reply's interval by up to this percent (0-50), so clients that connected together (e.g. after a restart) don't keep announcing in lockstep |
 | `--idle-timeout` | `56` | Seconds without data from a client before the tracker pings it (minus a 16 s margin, see below). Clients that don't answer the ping are closed (8-960) |
 | `-d, --debug` | | Log every message |
+| `-v, --version` | | Print the version: the release tag, or the commit it was built from |
 
 ### Limits
 
@@ -191,6 +198,7 @@ dmesg | grep -i conntrack
 
 | Path | Description |
 | --- | --- |
+| `/health` | `200` with `{"status":"ok","version":"..."}` while the tracker serves requests. For load balancers, uptime monitors and the Docker health check. It stays `200` at the connection limit |
 | `/status` | Status page: health checks, current values and charts (connections, peers, messages, CPU per thread, lock contention, churn, rejected traffic, bandwidth, memory), and protocol errors by reason |
 | `/stats.json` | Torrent, peer and connection counts, computed live (original format) |
 | `/stats/metrics.json` | Current metrics, refreshed every 5 seconds. `failureReasons` lists each protocol error (`reason`, the `message` sent to clients, `total` since start, and `windowCount` / `windowRate` over the last 15 minutes) |
