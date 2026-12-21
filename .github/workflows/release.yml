@@ -1,0 +1,128 @@
+name: Release
+
+# Pushing a tag like v1.2.3 builds the binaries and publishes a GitHub release
+# with them (v1.2.3-rc.1 is published as a pre-release). Pull requests that
+# change the build only run the build job, nothing is published.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - CMakeLists.txt
+      - cmake/**
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: linux-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 22.04 on purpose: a binary runs on its build system's glibc
+        # (2.35) or any newer one, so the oldest supported system builds it
+        include:
+          - arch: amd64
+            os: ubuntu-22.04
+          - arch: arm64
+            os: ubuntu-22.04-arm
+    env:
+      GLIBC_MAX: '2.35'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PACKAGE=openwebtorrent-tracker-$version-linux-${{ matrix.arch }}" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev zlib1g-dev
+          make deps
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DOWT_STATIC_DEPS=ON -DOWT_BUILD_TESTS=ON -DOWT_VERSION="$VERSION"
+          cmake --build build -j "$(nproc)"
+          strip build/openwebtorrent-tracker
+
+      # The binary must only need glibc, and no newer than this system's
+      - name: Check what the binary needs
+        run: |
+          bin=build/openwebtorrent-tracker
+          ldd "$bin"
+          if ldd "$bin" | grep -E 'libssl|libcrypto|libz\.|libstdc\+\+|libgcc'; then
+            echo "::error::These libraries should be linked statically"
+            exit 1
+          fi
+          needs=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          echo "Newest glibc symbol: $needs"
+          newest=$(printf '%s\n' "GLIBC_$GLIBC_MAX" "$needs" | sort -V | tail -n 1)
+          if [ "$newest" != "GLIBC_$GLIBC_MAX" ]; then
+            echo "::error::The binary needs $needs, newer than glibc $GLIBC_MAX"
+            exit 1
+          fi
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Integration tests
+        working-directory: tests/node
+        run: |
+          npm install
+          npm test
+
+      - name: Package
+        run: |
+          mkdir "$PACKAGE"
+          cp build/openwebtorrent-tracker README.md "$PACKAGE/"
+          tar -czf "$PACKAGE.tar.gz" --owner=0 --group=0 "$PACKAGE"
+          tar -tzvf "$PACKAGE.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ env.PACKAGE }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          sha256sum openwebtorrent-tracker-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=
+          case "$TAG" in *-*) prerelease=--prerelease ;; esac
+          gh release create "$TAG" --verify-tag --generate-notes $prerelease \
+            openwebtorrent-tracker-*.tar.gz SHA256SUMS

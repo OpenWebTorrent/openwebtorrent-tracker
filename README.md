@@ -2,6 +2,22 @@
 
 Fast and simple webtorrent tracker written in C++.
 
+## Download
+
+Each [release](https://github.com/OpenWebTorrent/openwebtorrent-tracker/releases)
+has a Linux binary for `amd64` and `arm64`. It only needs glibc 2.35 or newer
+(Ubuntu 22.04+, Debian 12+, Fedora, RHEL 10+): OpenSSL, zlib and the C++
+runtime are linked in.
+
+```sh
+tar -xzf openwebtorrent-tracker-v1.2.3-linux-amd64.tar.gz
+./openwebtorrent-tracker-v1.2.3-linux-amd64/openwebtorrent-tracker --no-ssl
+```
+
+`SHA256SUMS` in the release lists the checksum of each archive
+(`sha256sum -c --ignore-missing SHA256SUMS`). On other systems, use the
+[Docker image](#docker) or build from source:
+
 ## Requirements
 - C++ 20 compiler (GCC 10+ or Clang 11+)
 - CMake 3.10+
@@ -334,6 +350,20 @@ Each sample has:
 When a reason grows on `/status`, read its samples: group them by `client`
 and `peer_id` prefix to find who sends them, and compare the fields with what
 the protocol expects. That's how the findings above were made.
+
+## Releasing
+
+Push a tag named `v` plus the version:
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The *Release* workflow builds and tests the binaries on Ubuntu 22.04 and
+publishes a GitHub release with them and generated notes (a tag with a
+hyphen, like `v1.2.3-rc.1`, becomes a pre-release). The *Docker* workflow
+publishes the image as `1.2.3` and `1.2`.
 
 ## Tests
 
