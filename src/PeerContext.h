@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <list>
 #include <map>
 #include <vector>
 #include <string>
@@ -104,8 +105,18 @@ struct PeerContext {
 		return frame;
 	}
 
-	// Peer ID -> info hash -> time of the last announce for that membership
-	std::map<std::string, std::map<std::string, Clock::time_point>> memberships;
+	// A membership's place in the tracker's expiry queue, which is ordered
+	// by last announce (oldest first). The names point at the keys of
+	// `memberships`: map keys don't move until the membership is removed.
+	struct Expiry {
+		Clock::time_point lastAnnounce;
+		const std::string* peerId;
+		const std::string* infoHash;
+	};
+	using ExpiryQueue = std::list<Expiry>;
+
+	// Peer ID -> info hash -> that membership's entry in the expiry queue
+	std::map<std::string, std::map<std::string, ExpiryQueue::iterator>> memberships;
 	size_t membershipCount = 0;
 
 	// Client address key (see Utils::addressKey) and message rate limiter
