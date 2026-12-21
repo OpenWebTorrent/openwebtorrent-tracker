@@ -577,9 +577,9 @@ static void testStaleMembershipsExpire() {
 	tracker.cleanupStalePeers(now + std::chrono::seconds(15));
 	CHECK(tracker.getSwarms().size() == 2);
 
-	// Refreshing one membership keeps it while the other expires
-	auto& refreshed = a.ctx.memberships[peerId('a')][IH2];
-	refreshed = now + std::chrono::seconds(15);
+	// Announcing one membership again keeps it while the other expires
+	tracker.advanceClock(std::chrono::seconds(15));
+	tracker.processMessage(announce(IH2, peerId('a'), ""), &a.ctx);
 	tracker.cleanupStalePeers(now + std::chrono::seconds(25));
 	CHECK(tracker.getSwarms().count(IH1) == 0);
 	CHECK(incomplete(tracker, IH2) == 1);
@@ -594,6 +594,96 @@ static void testStaleMembershipsExpire() {
 	CHECK(incomplete(tracker, IH1) == 1);
 
 	CHECK(tracker.getCleanupPeriodMs() == 5000);
+}
+
+// After any mix of announces, stops, disconnects and peer IDs moving between
+// connections, cleanup removes exactly the memberships whose last announce
+// is older than two intervals
+static void testExpiryMatchesLastAnnounce() {
+	using Seconds = std::chrono::seconds;
+	FastTracker tracker(20, 10);  // memberships expire after 20 s
+	std::vector<std::unique_ptr<FakePeer>> peers;
+	for (int i = 0; i < 12; i++) peers.push_back(std::make_unique<FakePeer>());
+	const std::string hashes[] = {std::string(20, 'p'), std::string(20, 'q'), std::string(20, 'r')};
+
+	// (peer ID, info hash) -> seconds since the start of its last announce
+	std::map<std::pair<std::string, std::string>, int> expected;
+	// Peer ID -> the connection it's on
+	std::map<std::string, FakePeer*> owner;
+	auto forget = [&](const std::string& id) {
+		for (const auto& ih : hashes) expected.erase({id, ih});
+		owner.erase(id);
+	};
+
+	const auto start = std::chrono::steady_clock::now();
+	int clock = 0;
+	std::mt19937 rng(23);
+	for (int step = 0; step < 6000; step++) {
+		FakePeer& p = *peers[rng() % peers.size()];
+		std::string id = peerId('A' + rng() % 30);
+		const std::string& ih = hashes[rng() % 3];
+		switch (rng() % 8) {
+		case 0: case 1: case 2: case 3:
+			// An announce on another connection moves the peer ID there, without its torrents
+			if (owner.count(id) && owner[id] != &p) forget(id);
+			tracker.processMessage(announce(ih, id, ""), &p.ctx);
+			owner[id] = &p;
+			expected[{id, ih}] = clock;
+			break;
+		case 4:
+			tracker.processMessage(announce(ih, id, "stopped"), &p.ctx);
+			if (owner.count(id) && owner[id] == &p) expected.erase({id, ih});
+			break;
+		case 5: {
+			tracker.disconnectPeer(&p.ctx);
+			std::vector<std::string> gone;
+			for (const auto& entry : owner) if (entry.second == &p) gone.push_back(entry.first);
+			for (const auto& goneId : gone) forget(goneId);
+			break;
+		}
+		default: {
+			int by = (int) (rng() % 4);
+			clock += by;
+			tracker.advanceClock(Seconds(by));
+			break;
+		}
+		}
+		for (auto it = owner.begin(); it != owner.end();) {
+			bool any = false;
+			for (const auto& ih2 : hashes) any = any || expected.count({it->first, ih2});
+			it = any ? std::next(it) : owner.erase(it);
+		}
+
+		if (step % 7 != 0) continue;
+		// One second of margin for the real time the test takes
+		tracker.cleanupStalePeers(start + Seconds(clock + 1));
+		for (auto it = expected.begin(); it != expected.end();) {
+			it = clock - it->second >= 20 ? expected.erase(it) : std::next(it);
+		}
+		for (auto it = owner.begin(); it != owner.end();) {
+			bool any = false;
+			for (const auto& ih2 : hashes) any = any || expected.count({it->first, ih2});
+			it = any ? std::next(it) : owner.erase(it);
+		}
+
+		std::set<std::pair<std::string, std::string>> actual;
+		for (const auto& entry : tracker.getSwarms()) {
+			for (const auto& member : entry.second->getPeers()) actual.insert({member.peerId, entry.first});
+		}
+		bool same = actual.size() == expected.size() && tracker.getMembershipCount() == expected.size() &&
+			tracker.getPeerIdCount() == owner.size();
+		for (const auto& entry : expected) same = same && actual.count(entry.first);
+		if (!same) {
+			CHECK(same);
+			return;
+		}
+	}
+
+	// Everything expires in the end, and nothing is left behind
+	tracker.cleanupStalePeers(start + Seconds(clock + 100));
+	CHECK(tracker.getSwarms().empty());
+	CHECK(tracker.getPeerIdCount() == 0);
+	for (const auto& p : peers) CHECK(p->ctx.memberships.empty() && p->ctx.membershipCount == 0);
 }
 
 // Multi-threaded server: while an outbox is set, messages are queued with the
@@ -1138,6 +1228,7 @@ int main() {
 	RUN(testMultiplePeerIdsPerConnection);
 	RUN(testPausedPartialSeeds);
 	RUN(testStaleMembershipsExpire);
+	RUN(testExpiryMatchesLastAnnounce);
 	RUN(testOutboxQueuesMessages);
 	RUN(testRelayFramesMatchJson);
 	RUN(testCountersMatchWalk);

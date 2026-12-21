@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <cstdint>
 #include <random>
 
 #include "Tracker.h"
@@ -146,46 +147,36 @@ public:
 	// Memberships that were not announced for two intervals are removed,
 	// even if their connection stays open.
 	void cleanupStalePeers() override {
-		this->cleanupStalePeers(Clock::now());
+		this->cleanupStalePeers(this->now());
 	}
 
 	void cleanupStalePeers(Clock::time_point now) {
-		std::vector<std::pair<std::string, std::string>> stale;
-		for (const auto& [peerId, connection] : this->peers) {
-			this->collectStale(peerId, connection, now, stale);
-		}
-		this->removeStale(stale);
+		this->removeExpired(now, SIZE_MAX);
 	}
 
 	void cleanupStalePeersStep(unsigned int slices) override {
-		this->cleanupStalePeersStep(Clock::now(), slices);
+		this->cleanupStalePeersStep(this->now(), slices);
 	}
 
-	// Scans the next 1/slices of the peer table's buckets. Bucket iterators
-	// stay valid across calls as long as the table isn't rehashed; if it was,
-	// the sweep restarts (rehashes are rare: the table only grows by doubling).
+	// Removes the memberships that expired, oldest first. The work is what
+	// expired, not the size of the tracker: when nothing did, this looks at
+	// one entry. A step is bounded so the caller's lock is held briefly: it
+	// removes at most 1/slices of the memberships (64 at least), so a mass
+	// expiry is cleared over several steps instead of in one long hold.
 	void cleanupStalePeersStep(Clock::time_point now, unsigned int slices) {
-		size_t buckets = this->peers.bucket_count();
-		if (buckets != this->cleanupBuckets) {
-			this->cleanupBuckets = buckets;
-			this->cleanupCursor = 0;
-		}
-		size_t perStep = (buckets + std::max(1u, slices) - 1) / std::max(1u, slices);
-		size_t end = std::min(buckets, this->cleanupCursor + perStep);
-
-		std::vector<std::pair<std::string, std::string>> stale;
-		for (size_t bucket = this->cleanupCursor; bucket < end; bucket++) {
-			for (auto it = this->peers.begin(bucket); it != this->peers.end(bucket); ++it) {
-				this->collectStale(it->first, it->second, now, stale);
-			}
-		}
-		this->cleanupCursor = end >= buckets ? 0 : end;
-		this->removeStale(stale);
+		size_t share = (this->expiryQueue.size() + std::max(1u, slices) - 1) / std::max(1u, slices);
+		this->removeExpired(now, std::max(MIN_CLEANUP_STEP, share));
 	}
 
 	unsigned int getCleanupPeriodMs() const override {
-		// Half an interval, so stale memberships live at most 2.5 intervals
+		// The server runs `slices` steps per period: with 64 slices, about
+		// one a second at the default interval
 		return (unsigned int) std::max(1000, this->options.announceInterval * 500);
+	}
+
+	// For tests: moves forward the time that announces are stamped with
+	void advanceClock(Clock::duration by) {
+		this->clockOffset += by;
 	}
 
 private:
@@ -206,28 +197,34 @@ private:
 	size_t membershipTotal = 0;
 	size_t seederTotal = 0;
 
-	// Incremental cleanup position (bucket index) and the bucket count it refers to
-	size_t cleanupCursor = 0;
-	size_t cleanupBuckets = 0;
+	// Every membership, ordered by last announce: an announce moves its
+	// membership to the back, so the ones about to expire are at the front
+	// and cleanup never has to look past the first one that is still fresh.
+	PeerContext::ExpiryQueue expiryQueue;
+	static constexpr size_t MIN_CLEANUP_STEP = 64;
 
-	void collectStale(const std::string& peerId, PeerContext* connection, Clock::time_point now, std::vector<std::pair<std::string, std::string>>& stale) const {
-		const auto timeout = std::chrono::seconds(2 * this->options.announceInterval);
-		auto it = connection->memberships.find(peerId);
-		if (it == connection->memberships.end()) {
-			return;
-		}
-		for (const auto& [infoHash, lastAnnounce] : it->second) {
-			if (now - lastAnnounce > timeout) {
-				stale.emplace_back(peerId, infoHash);
-			}
-		}
+	Clock::duration clockOffset{};
+
+	// Steady, so the queue stays ordered
+	Clock::time_point now() const {
+		return Clock::now() + this->clockOffset;
 	}
 
-	void removeStale(const std::vector<std::pair<std::string, std::string>>& stale) {
-		for (const auto& [peerId, infoHash] : stale) {
-			auto it = this->peers.find(peerId);
-			if (it != this->peers.end()) {
-				this->removeMembership(it->second, peerId, infoHash);
+	void removeExpired(Clock::time_point now, size_t limit) {
+		const auto timeout = std::chrono::seconds(2 * this->options.announceInterval);
+		for (; limit > 0 && !this->expiryQueue.empty(); limit--) {
+			const PeerContext::Expiry& oldest = this->expiryQueue.front();
+			if (now - oldest.lastAnnounce <= timeout) {
+				return;
+			}
+			// Copies: removing the membership frees the strings they point at
+			std::string peerId = *oldest.peerId;
+			std::string infoHash = *oldest.infoHash;
+			auto owner = this->peers.find(peerId);
+			if (owner == this->peers.end() || !this->removeMembership(owner->second, peerId, infoHash)) {
+				// A membership always belongs to its peer ID's connection
+				// (see claimPeerId); never loop on an entry if it doesn't
+				this->expiryQueue.pop_front();
 			}
 		}
 	}
@@ -427,9 +424,15 @@ private:
 
 	// Adds or refreshes a membership. The peer ID must belong to the connection.
 	Swarm* addMembership(PeerContext* connection, const std::string& peerId, const std::string& infoHash) {
-		auto& memberships = connection->memberships[peerId];
-		if (memberships.insert_or_assign(infoHash, Clock::now()).second) {
+		auto peer = connection->memberships.try_emplace(peerId).first;
+		auto [membership, inserted] = peer->second.try_emplace(infoHash);
+		if (inserted) {
+			membership->second = this->expiryQueue.insert(this->expiryQueue.end(), {this->now(), &peer->first, &membership->first});
 			connection->membershipCount++;
+		} else {
+			// Announced again: the freshest membership, so it goes to the back
+			membership->second->lastAnnounce = this->now();
+			this->expiryQueue.splice(this->expiryQueue.end(), this->expiryQueue, membership->second);
 		}
 
 		auto& swarm = this->swarms[infoHash];
@@ -447,9 +450,15 @@ private:
 	// Returns false if the connection doesn't own it.
 	bool removeMembership(PeerContext* connection, const std::string& peerId, const std::string& infoHash) {
 		auto it = connection->memberships.find(peerId);
-		if (it == connection->memberships.end() || it->second.erase(infoHash) == 0) {
+		if (it == connection->memberships.end()) {
 			return false;
 		}
+		auto membership = it->second.find(infoHash);
+		if (membership == it->second.end()) {
+			return false;
+		}
+		this->expiryQueue.erase(membership->second);
+		it->second.erase(membership);
 		connection->membershipCount--;
 		this->removeFromSwarm(peerId, infoHash);
 
@@ -464,6 +473,7 @@ private:
 		auto it = connection->memberships.find(peerId);
 		if (it != connection->memberships.end()) {
 			for (const auto& entry : it->second) {
+				this->expiryQueue.erase(entry.second);
 				this->removeFromSwarm(peerId, entry.first);
 			}
 			connection->membershipCount -= it->second.size();
