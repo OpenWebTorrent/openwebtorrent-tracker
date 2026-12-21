@@ -733,12 +733,17 @@ static void testStaleMembershipsExpire() {
 // is older than two intervals
 static void testExpiryMatchesLastAnnounce() {
 	using Seconds = std::chrono::seconds;
-	FastTracker tracker(20, 10);  // memberships expire after 20 s
+	// The test's clock ticks in steps of 100 s and memberships expire after
+	// 20 ticks. Announces are stamped with the real time plus the test's
+	// clock, so the real time the test takes (seconds under sanitizers) has
+	// to stay small next to a tick: cleanup runs half a tick late.
+	const int tick = 100;
+	FastTracker tracker(20, 10 * tick);
 	std::vector<std::unique_ptr<FakePeer>> peers;
 	for (int i = 0; i < 12; i++) peers.push_back(std::make_unique<FakePeer>());
 	const std::string hashes[] = {std::string(20, 'p'), std::string(20, 'q'), std::string(20, 'r')};
 
-	// (peer ID, info hash) -> seconds since the start of its last announce
+	// (peer ID, info hash) -> tick of its last announce
 	std::map<std::pair<std::string, std::string>, int> expected;
 	// Peer ID -> the connection it's on
 	std::map<std::string, FakePeer*> owner;
@@ -776,7 +781,7 @@ static void testExpiryMatchesLastAnnounce() {
 		default: {
 			int by = (int) (rng() % 4);
 			clock += by;
-			tracker.advanceClock(Seconds(by));
+			tracker.advanceClock(Seconds(by * tick));
 			break;
 		}
 		}
@@ -787,8 +792,7 @@ static void testExpiryMatchesLastAnnounce() {
 		}
 
 		if (step % 7 != 0) continue;
-		// One second of margin for the real time the test takes
-		tracker.cleanupStalePeers(start + Seconds(clock + 1));
+		tracker.cleanupStalePeers(start + Seconds(clock * tick + tick / 2));
 		for (auto it = expected.begin(); it != expected.end();) {
 			it = clock - it->second >= 20 ? expected.erase(it) : std::next(it);
 		}
@@ -812,7 +816,7 @@ static void testExpiryMatchesLastAnnounce() {
 	}
 
 	// Everything expires in the end, and nothing is left behind
-	tracker.cleanupStalePeers(start + Seconds(clock + 100));
+	tracker.cleanupStalePeers(start + Seconds((clock + 100) * tick));
 	CHECK(tracker.getSwarms().empty());
 	CHECK(tracker.getPeerIdCount() == 0);
 	for (const auto& p : peers) CHECK(p->ctx.memberships.empty() && p->ctx.membershipCount == 0);
