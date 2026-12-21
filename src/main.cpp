@@ -25,6 +25,7 @@ int main(int argc, char** argv) {
 		("rate-burst", "Max messages per connection in a burst", cxxopts::value<double>()->default_value("500"))
 		("max-torrents-per-connection", "Max torrents a connection can announce, across all its peer IDs (0 = unlimited)", cxxopts::value<size_t>()->default_value("1000"))
 		("allow-full-scrape", "Allow scrape requests without info_hash")
+		("offers-between-seeders", "Also give a seeder's offers to other seeders, like bittorrent-tracker (default: only to leechers)")
 		("announce-interval", "Announce interval in seconds (peers are dropped after 2 intervals without announcing)", cxxopts::value<int>()->default_value("120"))
 		("announce-jitter", "Randomize each reply's interval by up to this percent, so clients don't announce in lockstep (0-50)", cxxopts::value<double>()->default_value("10"))
 		("d,debug", "Debug", cxxopts::value<bool>()->default_value("false"))
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
 		serverOptions.messageBurst = result["rate-burst"].as<double>();
 		serverOptions.tracker.maxSwarmsPerPeer = result["max-torrents-per-connection"].as<size_t>();
 		serverOptions.tracker.allowFullScrape = result.count("allow-full-scrape") > 0;
+		serverOptions.tracker.offersBetweenSeeders = result.count("offers-between-seeders") > 0;
 		serverOptions.tracker.announceInterval = announceInterval;
 		serverOptions.tracker.announceIntervalJitter = announceJitter / 100.0;
 

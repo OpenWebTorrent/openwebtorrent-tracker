@@ -212,6 +212,138 @@ static void testRandomPeersAreUniform() {
 	}
 }
 
+// A seeder's offers only reach leechers; a leecher's reach everyone
+static void testSeedersOfferOnlyToLeechers() {
+	auto seedAnnounce = [](char c, int numOffers) {
+		json data = announce(IH1, peerId(c), "started", numOffers);
+		data["left"] = 0;
+		return data;
+	};
+
+	FastTracker tracker(20);
+	std::vector<std::unique_ptr<FakePeer>> seeders, leechers;
+	for (int i = 0; i < 5; i++) {
+		seeders.push_back(std::make_unique<FakePeer>());
+		tracker.processMessage(seedAnnounce('S' + i, 0), &seeders.back()->ctx);
+	}
+	auto offersTo = [](const std::vector<std::unique_ptr<FakePeer>>& peers) {
+		size_t total = 0;
+		for (const auto& p : peers) total += countOffers(*p);
+		return total;
+	};
+
+	// Only seeders in the swarm: nobody to offer to
+	FakePeer seeder;
+	tracker.processMessage(seedAnnounce('z', 4), &seeder.ctx);
+	CHECK(offersTo(seeders) == 0);
+	CHECK(tracker.getSeederOffersSkipped() == 4);
+	CHECK(seeder.inbox.size() == 1 && seeder.inbox[0]["complete"] == 6);
+
+	// A leecher's offers reach seeders
+	for (int i = 0; i < 3; i++) {
+		leechers.push_back(std::make_unique<FakePeer>());
+		tracker.processMessage(announce(IH1, peerId('l' + i), "started", i == 0 ? 5 : 0), &leechers.back()->ctx);
+	}
+	CHECK(offersTo(seeders) + countOffers(seeder) == 5);
+	CHECK(tracker.getSeederOffersSkipped() == 4);
+
+	// 3 leechers and 5 other seeders: a seeder's 6 offers reach each leecher once
+	for (auto& p : seeders) p->inbox.clear();
+	tracker.processMessage(seedAnnounce('z', 6), &seeder.ctx);
+	CHECK(offersTo(seeders) == 0);
+	for (const auto& p : leechers) CHECK(countOffers(*p) == 1);
+	CHECK(tracker.getSeederOffersSkipped() == 4 + 3);
+
+	// A peer that completes stops receiving seeders' offers, and its own
+	// offers (sent with the completed event) skip seeders too
+	for (auto& p : leechers) p->inbox.clear();
+	seeder.inbox.clear();
+	tracker.processMessage(announce(IH1, peerId('l'), "completed", 8), &leechers[0]->ctx);
+	CHECK(offersTo(seeders) == 0 && countOffers(seeder) == 0);
+	CHECK(countOffers(*leechers[1]) == 1 && countOffers(*leechers[2]) == 1);
+	for (auto& p : leechers) p->inbox.clear();
+	tracker.processMessage(seedAnnounce('z', 6), &seeder.ctx);
+	CHECK(countOffers(*leechers[0]) == 0);
+	CHECK(countOffers(*leechers[1]) == 1 && countOffers(*leechers[2]) == 1);
+
+	// A partial seed (BEP 21) is not a seeder: it still gets offers
+	for (auto& p : leechers) p->inbox.clear();
+	tracker.processMessage(announce(IH1, peerId('m'), "paused"), &leechers[1]->ctx);
+	tracker.processMessage(seedAnnounce('z', 6), &seeder.ctx);
+	CHECK(countOffers(*leechers[1]) == 1);
+
+	// --offers-between-seeders restores bittorrent-tracker's behaviour
+	TrackerOptions options;
+	options.offersBetweenSeeders = true;
+	FastTracker permissive(options);
+	FakePeer a, b;
+	permissive.processMessage(seedAnnounce('a', 0), &a.ctx);
+	permissive.processMessage(seedAnnounce('b', 2), &b.ctx);
+	CHECK(countOffers(a) == 1);
+	CHECK(permissive.getSeederOffersSkipped() == 0);
+}
+
+// Leechers stay in front of seeders whatever happens to the swarm, and
+// sampling leechers is uniform and never returns a seeder
+static void testSwarmKeepsLeechersFirst() {
+	Swarm swarm(IH1);
+	PeerContext ctx;
+	std::set<std::string> leechers, seeders;
+	std::mt19937 rng(11);
+	for (int step = 0; step < 20000; step++) {
+		std::string id = peerId('A' + rng() % 40);
+		switch (rng() % 4) {
+		case 0: case 1:
+			swarm.addPeer(&ctx, id);
+			if (!seeders.count(id)) leechers.insert(id);
+			break;
+		case 2:
+			if (swarm.setCompleted(id) != (leechers.erase(id) > 0)) { CHECK(false); return; }
+			if (swarm.hasPeer(id)) seeders.insert(id);
+			break;
+		default:
+			swarm.removePeer(id);
+			leechers.erase(id);
+			seeders.erase(id);
+			break;
+		}
+		bool ok = swarm.getPeersCount() == leechers.size() + seeders.size() &&
+			swarm.getIncompleteCount() == leechers.size() && swarm.getCompletedCount() == seeders.size();
+		const auto& members = swarm.getPeers();
+		for (size_t i = 0; ok && i < members.size(); i++) {
+			const std::string& member = members[i].peerId;
+			ok = swarm.findPeer(member) == &members[i] &&
+				swarm.isCompleted(member) == (seeders.count(member) > 0) &&
+				(i < leechers.size()) == (leechers.count(member) > 0);
+		}
+		if (ok && !leechers.empty()) {
+			std::string exclude = *leechers.begin();
+			auto picked = swarm.getRandomPeers(3, exclude, rng, true);
+			ok = picked.size() == std::min<size_t>(3, leechers.size() - 1);
+			for (auto* p : picked) ok = ok && leechers.count(p->peerId) && p->peerId != exclude;
+		}
+		if (!ok) {
+			CHECK(ok);
+			return;
+		}
+	}
+
+	// Uniform over the leechers, excluding the asker when it's one of them
+	Swarm uniform(IH1);
+	for (char c = 'a'; c < 'a' + 10; c++) uniform.addPeer(&ctx, peerId(c));
+	for (char c = 'a'; c < 'a' + 4; c++) uniform.setCompleted(peerId(c));
+	std::map<std::string, int> hits;
+	for (int i = 0; i < 20000; i++) {
+		for (auto* p : uniform.getRandomPeers(2, peerId('a'), rng, true)) hits[p->peerId]++;
+	}
+	CHECK(hits.size() == 6);
+	// Expected hits per leecher: 20000 * 2 / 6 ~= 6667
+	for (const auto& entry : hits) {
+		CHECK(!uniform.isCompleted(entry.first));
+		CHECK(entry.second > 6000 && entry.second < 7300);
+	}
+}
+
 static void testAnswerIsRouted() {
 	FastTracker tracker;
 	FakePeer a, b;
@@ -1217,6 +1349,8 @@ int main() {
 	RUN(testAnnounceResponse);
 	RUN(testOffersAreDistributed);
 	RUN(testRandomPeersAreUniform);
+	RUN(testSeedersOfferOnlyToLeechers);
+	RUN(testSwarmKeepsLeechersFirst);
 	RUN(testAnswerIsRouted);
 	RUN(testReconnectWithSamePeerId);
 	RUN(testStopAndDisconnectCleanUp);

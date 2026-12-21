@@ -1,6 +1,7 @@
 #ifndef OWT_TRACKER_H
 #define OWT_TRACKER_H
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -23,6 +24,10 @@ struct TrackerOptions {
 	// keep announcing in lockstep. Capped at 0.5: the longest interval
 	// (1.5x) must stay below the 2x expiry timeout.
 	double announceIntervalJitter = 0.1;
+	// Also give a seeder's offers to other seeders. Off by default: two
+	// seeders have nothing to send each other, so the WebRTC connection the
+	// offer would set up is wasted work for the tracker and both clients.
+	bool offersBetweenSeeders = false;
 	// Maximum memberships (peer ID + torrent) per connection (0 = unlimited)
 	size_t maxSwarmsPerPeer = 1000;
 	// Scrape without info_hash returns every torrent: expensive on big trackers
@@ -57,6 +62,10 @@ public:
 		for (const auto& entry : this->getSwarms()) count += entry.second->getCompletedCount();
 		return count;
 	}
+
+	// Offers from seeders that were not relayed because the only peers left
+	// to give them to were seeders too (cumulative)
+	virtual uint64_t getSeederOffersSkipped() const { return 0; }
 
 	// Called periodically: removes memberships that stopped announcing
 	virtual void cleanupStalePeers() {}
