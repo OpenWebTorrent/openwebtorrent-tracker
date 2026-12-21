@@ -35,5 +35,10 @@ traffic than one host can send (those are handled at the network level).
 
 ## Supported versions
 
-There are no releases yet. Fixes go to `master` and are deployed to the
-hosted instance from there, so please test against the latest `master`.
+Only the latest
+[release](https://github.com/OpenWebTorrent/openwebtorrent-tracker/releases)
+and `master` get fixes; older releases are not patched. Fixes go to `master`
+first and are deployed to the hosted instance from there, then ship in the
+next release, so please test against the latest `master`
+(`openwebtorrent-tracker --version` prints the release or commit a binary
+was built from).
