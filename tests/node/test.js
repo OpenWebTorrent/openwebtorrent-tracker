@@ -93,6 +93,26 @@ test('offer/answer exchange between two peers', async () => {
   a.close(); b.close()
 })
 
+test('a seeder\'s offers only go to leechers', async () => {
+  const ih = 'S'.repeat(20)
+  const [seedA, seedB, leecher] = await Promise.all([connect(), connect(), connect()])
+  seedA.json({ action: 'announce', event: 'started', info_hash: ih, peer_id: id('1'), left: 0, numwant: 0, offers: [] })
+  leecher.json({ action: 'announce', event: 'started', info_hash: ih, peer_id: id('2'), left: 100, numwant: 0, offers: [] })
+  await Promise.all([seedA.next((m) => m.interval), leecher.next((m) => m.interval)])
+
+  // Two other peers and five offers: only the leecher gets one
+  seedB.json({ action: 'announce', event: 'started', info_hash: ih, peer_id: id('3'), left: 0, numwant: 5, offers: offers(5) })
+  assert.strictEqual((await leecher.next((m) => m.offer)).peer_id, id('3'))
+
+  // The leecher's offers reach both seeders. They were sent after seedB's
+  // announce, so seedA has received anything the tracker sent it before
+  leecher.json({ action: 'announce', info_hash: ih, peer_id: id('2'), left: 100, numwant: 5, offers: offers(5) })
+  await Promise.all([seedA.next((m) => m.offer), seedB.next((m) => m.offer)])
+  assert.deepStrictEqual(seedA.messages.filter((m) => m.offer).map((m) => m.peer_id), [id('2')])
+
+  seedA.close(); seedB.close(); leecher.close()
+})
+
 test('malformed messages do not crash the tracker', async () => {
   const s = await connect()
   s.json({ action: 5 })

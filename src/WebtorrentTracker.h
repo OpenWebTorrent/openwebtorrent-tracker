@@ -196,6 +196,7 @@ private:
 			{"maxTorrentsPerConnection", this->options.tracker.maxSwarmsPerPeer},
 			{"maxConnectionsPerIp", this->options.maxConnectionsPerIp},
 			{"allowFullScrape", this->options.tracker.allowFullScrape},
+			{"offersBetweenSeeders", this->options.tracker.offersBetweenSeeders},
 			{"trustProxy", this->options.trustProxy},
 			{"ssl", SSL}
 		};
@@ -683,6 +684,7 @@ private:
 			sample.memberships = this->tracker->getMembershipCount();
 			sample.seeders = this->tracker->getSeederCount();
 			sample.leechers = sample.memberships - sample.seeders;
+			sample.seederOffersSkipped = this->tracker->getSeederOffersSkipped();
 		}
 		this->metrics.collect(sample);
 		this->metrics.record(std::move(sample));

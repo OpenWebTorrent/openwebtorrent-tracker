@@ -76,6 +76,8 @@ struct MetricsSample {
 	uint64_t messagesIn = 0, bytesIn = 0, messagesOut = 0, bytesOut = 0, crossThreadOut = 0;
 	uint64_t announces = 0, answers = 0, scrapes = 0, failures = 0, rateLimited = 0, refused = 0, invalid = 0;
 	uint64_t lockWaitNs = 0, lockHeldNs = 0;
+	// From the tracker, not the workers (see Tracker::getSeederOffersSkipped)
+	uint64_t seederOffersSkipped = 0;
 	std::array<uint64_t, FAILURE_REASON_COUNT> failureReasons{};
 
 	// CPU time in clock ticks: whole process, and per thread (workers, then acceptor)
@@ -372,7 +374,8 @@ private:
 				{"failures", rate(a.failures, b.failures)},
 				{"rateLimited", rate(a.rateLimited, b.rateLimited)},
 				{"refused", rate(a.refused, b.refused)},
-				{"invalid", rate(a.invalid, b.invalid)}
+				{"invalid", rate(a.invalid, b.invalid)},
+				{"seederOffersSkipped", rate(a.seederOffersSkipped, b.seederOffersSkipped)}
 			}},
 			{"failureReasons", failureReasons},
 			{"failureWindowSeconds", (int64_t) std::round(windowSeconds)},
@@ -383,7 +386,8 @@ private:
 				{"opened", b.opened}, {"closed", b.closed},
 				{"messagesIn", b.messagesIn}, {"messagesOut", b.messagesOut},
 				{"announces", b.announces}, {"answers", b.answers}, {"scrapes", b.scrapes},
-				{"failures", b.failures}, {"rateLimited", b.rateLimited}, {"refused", b.refused}, {"invalid", b.invalid}
+				{"failures", b.failures}, {"rateLimited", b.rateLimited}, {"refused", b.refused}, {"invalid", b.invalid},
+				{"seederOffersSkipped", b.seederOffersSkipped}
 			}}
 		};
 	}

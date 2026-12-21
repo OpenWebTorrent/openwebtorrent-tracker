@@ -59,6 +59,10 @@ public:
 		return this->seederTotal;
 	}
 
+	uint64_t getSeederOffersSkipped() const override {
+		return this->seederOffersSkipped;
+	}
+
 	void processMessage(const json& data, PeerContext* peer) override {
 		if (!data.is_object()) {
 			throw TrackerException(FailureReason::NotObject);
@@ -205,6 +209,7 @@ private:
 	// Running totals over all swarms (see getMembershipCount)
 	size_t membershipTotal = 0;
 	size_t seederTotal = 0;
+	uint64_t seederOffersSkipped = 0;
 
 	// Incremental cleanup position (bucket index) and the bucket count it refers to
 	size_t cleanupCursor = 0;
@@ -520,7 +525,13 @@ private:
 			}
 		}
 
-		std::vector<const Swarm::Member*> toPeers = swarm->getRandomPeers(count, peerId, this->rng);
+		// A seeder's offers only go to leechers: another seeder would accept
+		// the connection and then have nothing to exchange over it
+		bool leechersOnly = !this->options.offersBetweenSeeders && swarm->isCompleted(peerId);
+		std::vector<const Swarm::Member*> toPeers = swarm->getRandomPeers(count, peerId, this->rng, leechersOnly);
+		if (leechersOnly) {
+			this->seederOffersSkipped += std::min(count, swarm->getPeersCount() - 1) - toPeers.size();
+		}
 		for (size_t i = 0; i < toPeers.size(); i++) {
 			this->sendOffer(offers[i], peerId, toPeers[i]->connection, infoHash);
 		}

@@ -112,6 +112,7 @@ You can run it with the command below:
 | `--max-connections` | `0` | Simultaneous connections (`0` = as many as the open file limit allows, see [Many connections](#many-connections)). Extra connections get `503` |
 | `--max-connections-per-ip` | `0` | Simultaneous connections per IPv4 address or IPv6 /64 (`0` = unlimited). Extra connections get `429` |
 | `--allow-full-scrape` | | Allow `scrape` without `info_hash`, which returns every torrent |
+| `--offers-between-seeders` | | Also give a seeder's offers to other seeders, as bittorrent-tracker does. By default they only go to leechers (see "Protocol notes") |
 | `--trust-proxy` | | Use the last `X-Forwarded-For` entry as the client address |
 
 When running behind a reverse proxy, every connection comes from the proxy's
@@ -204,6 +205,14 @@ order; messages on different connections have no ordering guarantee.
   announces with `event: "paused"` count as incomplete but not as
   downloaders. Scrape responses include a `downloaders` field.
 - An answer also counts as an announce (see below).
+- A seeder's offers are only given to leechers. A seeder is a peer that
+  announced `left: 0` or `event: "completed"`; two of them have nothing to
+  send each other, so the connection would be set up and then dropped.
+  Leechers' offers still go to anyone, and partial seeds count as leechers.
+  `totals.seederOffersSkipped` and `rates.seederOffersSkipped` in
+  `/stats/metrics.json` count the offers that weren't relayed for this
+  reason. `--offers-between-seeders` turns it off, for applications that
+  use the tracker to connect peers that all announce `left: 0`.
 
 ## Compatibility with bittorrent-tracker
 
@@ -245,6 +254,9 @@ These don't change anything for a client that follows the protocol:
   connection while its old one is still open, and an app (no Origin or
   User-Agent) that answers with the placeholder peer ID
   `01234567890123456789` from every instance.
+- **A seeder's offers skip other seeders** (see "Protocol notes").
+  bittorrent-tracker gives offers to any peer in the swarm.
+  `--offers-between-seeders` does the same.
 - **Server limits**: messages per second, torrents per connection, info
   hashes per scrape, and no full scrape by default (see "Limits").
 

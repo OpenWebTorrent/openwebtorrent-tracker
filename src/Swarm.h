@@ -25,9 +25,12 @@ public:
 private:
 	std::string infoHash;
 	// Dense vector for O(1) random access, plus an index for O(1) removal.
+	// Leechers come first: peers[0, incompleteCount) haven't completed, the
+	// rest are seeders. That makes the leechers a range that can be sampled
+	// on its own, and tells a seeder from its position.
 	std::vector<Member> peers;
 	std::unordered_map<std::string, size_t> peerIndices;
-	std::unordered_set<std::string> completedPeers;
+	size_t incompleteCount = 0;
 	// BEP 21 partial seeds: incomplete, but not downloading
 	std::unordered_set<std::string> pausedPeers;
 	uint64_t downloadedCount = 0;
@@ -44,11 +47,11 @@ public:
 	}
 
 	size_t getCompletedCount() const {
-		return this->completedPeers.size();
+		return this->peers.size() - this->incompleteCount;
 	}
 
 	size_t getIncompleteCount() const {
-		return this->peers.size() - this->completedPeers.size();
+		return this->incompleteCount;
 	}
 
 	// Incomplete peers that are not BEP 21 partial seeds
@@ -74,7 +77,8 @@ public:
 	}
 
 	bool isCompleted(const std::string& peerId) const {
-		return this->completedPeers.count(peerId) > 0;
+		auto it = this->peerIndices.find(peerId);
+		return it != this->peerIndices.end() && it->second >= this->incompleteCount;
 	}
 
 	bool isPaused(const std::string& peerId) const {
@@ -84,7 +88,10 @@ public:
 	void addPeer(PeerContext* connection, const std::string& peerId) {
 		auto [it, inserted] = this->peerIndices.emplace(peerId, this->peers.size());
 		if (inserted) {
+			// Appended after the seeders, then moved to the end of the leechers
 			this->peers.push_back({connection, peerId});
+			this->swapMembers(this->incompleteCount, this->peers.size() - 1);
+			this->incompleteCount++;
 		} else {
 			this->peers[it->second].connection = connection;
 		}
@@ -96,26 +103,32 @@ public:
 			return;
 		}
 
-		// Swap with the last peer and pop
+		// A leecher first moves to the end of the leechers, so that the
+		// seeders stay together. Then swap with the last peer and pop.
 		size_t index = it->second;
-		this->peerIndices.erase(it);
-		if (index != this->peers.size() - 1) {
-			this->peers[index] = std::move(this->peers.back());
-			this->peerIndices[this->peers[index].peerId] = index;
+		if (index < this->incompleteCount) {
+			this->incompleteCount--;
+			this->swapMembers(index, this->incompleteCount);
+			index = this->incompleteCount;
 		}
+		this->swapMembers(index, this->peers.size() - 1);
+		this->peerIndices.erase(peerId);
 		this->peers.pop_back();
 
-		this->completedPeers.erase(peerId);
 		this->pausedPeers.erase(peerId);
 	}
 
 	// Marks a peer as seeder. Returns true if it was not one before.
 	bool setCompleted(const std::string& peerId) {
-		if (!this->hasPeer(peerId)) {
+		auto it = this->peerIndices.find(peerId);
+		if (it == this->peerIndices.end() || it->second >= this->incompleteCount) {
 			return false;
 		}
+		// Becomes the first seeder
+		this->incompleteCount--;
+		this->swapMembers(it->second, this->incompleteCount);
 		this->pausedPeers.erase(peerId);
-		return this->completedPeers.insert(peerId).second;
+		return true;
 	}
 
 	// BEP 21: a partial seed announces with event=paused, any other announce
@@ -136,11 +149,13 @@ public:
 	}
 
 	// Uniformly picks `count` distinct members, never including `excludePeerId`.
+	// With `leechersOnly`, seeders are never picked either.
 	template <class URBG>
-	std::vector<const Member*> getRandomPeers(size_t count, const std::string& excludePeerId, URBG& rng) const {
+	std::vector<const Member*> getRandomPeers(size_t count, const std::string& excludePeerId, URBG& rng, bool leechersOnly = false) const {
+		size_t pool = leechersOnly ? this->incompleteCount : this->peers.size();
 		auto excludeIt = this->peerIndices.find(excludePeerId);
-		bool hasExclude = excludeIt != this->peerIndices.end();
-		size_t candidates = this->peers.size() - (hasExclude ? 1 : 0);
+		bool hasExclude = excludeIt != this->peerIndices.end() && excludeIt->second < pool;
+		size_t candidates = pool - (hasExclude ? 1 : 0);
 		count = std::min(count, candidates);
 
 		// Maps a slot in [0, candidates) to an index in peers, skipping the excluded one
@@ -172,6 +187,17 @@ public:
 			result.push_back(toPeer(slot));
 		}
 		return result;
+	}
+
+private:
+	// Swaps two members and keeps the index in step
+	void swapMembers(size_t a, size_t b) {
+		if (a == b) {
+			return;
+		}
+		std::swap(this->peers[a], this->peers[b]);
+		this->peerIndices[this->peers[a].peerId] = a;
+		this->peerIndices[this->peers[b].peerId] = b;
 	}
 
 };
