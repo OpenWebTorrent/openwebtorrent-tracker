@@ -8,7 +8,9 @@ const path = require('node:path')
 const WebSocket = require('ws')
 
 const BIN = process.env.TRACKER_BIN || path.join(__dirname, '../../build/openwebtorrent-tracker')
-const PORT = 20000 + Math.floor(Math.random() * 20000)
+// Below 32768, where Linux's ephemeral ports start: a port that one of this suite's
+// own closed client connections still holds (TIME_WAIT) can't be listened on
+const PORT = 10000 + Math.floor(Math.random() * 20000)
 const URL = `ws://127.0.0.1:${PORT}`
 // Second tracker with tight limits
 const LIMITED_PORT = PORT + 1
